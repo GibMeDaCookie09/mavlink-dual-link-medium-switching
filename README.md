@@ -43,21 +43,19 @@ controller.
 
 ```bash
 pip install -r requirements.txt
-python interface_manager.py --config config.yaml
+python telemetry_server.py --conn udp:127.0.0.1:14550 --allow-commands
 ```
 
-To watch a failover, degrade the Wi-Fi link with `tc` and check the logs for the
-switch event while telemetry keeps arriving at the GCS.
+Open `index.html` in a browser to see the dashboard. See the module list below
+for what actually ships today versus what's still design-only.
 
 ## What's in here
 
 | File | Does |
 |---|---|
-| `interface_manager.py` | switching logic |
-| `metrics_monitor.py` | RSSI, packet loss, HEARTBEAT tracking |
-| `mavlink_router.py` | packet handling and routing |
-| `link_wifi.py` / `link_lora.py` | per-medium abstractions |
-| `deduplicator.py` | duplicate detection at the GCS |
+| `telemetry_server.py` | MAVLink-to-WebSocket telemetry/command bridge (this is the real, working part) |
+| `index.html` / `next.js` / `styles.css` | live dashboard frontend |
+| `MAVLink_Sim/` | dual-link switching + GCS dedup — see below, simulation-only |
 
 ## Limitations
 
