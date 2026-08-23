@@ -1,6 +1,20 @@
 document.addEventListener("DOMContentLoaded", () => {
 
   // =======================
+  // WEBSOCKET URL (configurable)
+  // =======================
+  // Override with ?ws=ws://host:port in the page URL. Defaults to the page's
+  // own hostname on port 8765 rather than a hardcoded "localhost", so the
+  // dashboard also works when served to another machine on the network.
+  const WS_URL =
+    new URLSearchParams(location.search).get("ws") ||
+    `ws://${location.hostname || "127.0.0.1"}:8765`;
+
+  const RECONNECT_MIN_MS = 500;
+  const RECONNECT_MAX_MS = 10000;
+  const EMERGENCY_CONFIRM_WINDOW_MS = 5000;
+
+  // =======================
   // DOM ELEMENTS
   // =======================
   const roll = document.getElementById("roll");
@@ -16,8 +30,13 @@ document.addEventListener("DOMContentLoaded", () => {
   const armStatus = document.getElementById("armStatus");
   const flightMode = document.getElementById("flightMode");
   const motorsEl = document.getElementById("motors");
+  const staleBanner = document.getElementById("staleBanner");
+  const cmdStatus = document.getElementById("cmdStatus");
+  const hbDot = document.getElementById("hbDot");
+  const hbLabel = document.getElementById("hbLabel");
+  const wsDot = document.getElementById("wsDot");
+  const emergencyBtn = document.getElementById("emergencyBtn");
 
-  // Motor PWM
   const m1 = document.getElementById("m1");
   const m2 = document.getElementById("m2");
   const m3 = document.getElementById("m3");
@@ -25,25 +44,71 @@ document.addEventListener("DOMContentLoaded", () => {
 
   if (!logBox) return;
 
-  // =======================
-  // INIT LOG
-  // =======================
   logBox.innerHTML = "[SYSTEM] Log initialized<br>";
 
-  // =======================
-  // WEBSOCKET
-  // =======================
-  const ws = new WebSocket("ws://localhost:8765");
-
-  ws.onopen = () => {
-    logBox.innerHTML += "[SYSTEM] WebSocket connected<br>";
-    commPath.innerText = "Connected via Wi-Fi";
+  function log(line) {
+    logBox.innerHTML += `[${new Date().toLocaleTimeString()}] ${line}<br>`;
     logBox.scrollTop = logBox.scrollHeight;
-  };
+  }
 
-  ws.onerror = () => {
-    logBox.innerHTML += "[SYSTEM] WebSocket ERROR<br>";
-  };
+  // =======================
+  // WEBSOCKET WITH RECONNECT + BACKOFF
+  // =======================
+  let ws = null;
+  let reconnectDelay = RECONNECT_MIN_MS;
+
+  function setWsStatus(connected) {
+    if (wsDot) wsDot.style.background = connected ? "#2563eb" : "#dc2626";
+    if (commPath) commPath.innerText = connected ? "WebSocket connected" : "WebSocket disconnected";
+  }
+
+  function connect() {
+    ws = new WebSocket(WS_URL);
+
+    ws.onopen = () => {
+      reconnectDelay = RECONNECT_MIN_MS;
+      setWsStatus(true);
+      log("WebSocket connected");
+    };
+
+    ws.onclose = () => {
+      setWsStatus(false);
+      log(`WebSocket closed — retrying in ${Math.round(reconnectDelay / 1000)}s`);
+      setTimeout(connect, reconnectDelay);
+      reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX_MS);
+    };
+
+    ws.onerror = () => {
+      log("WebSocket error");
+    };
+
+    ws.onmessage = (event) => {
+      let msg;
+      try {
+        msg = JSON.parse(event.data);
+      } catch (e) {
+        log("[WARN] received malformed message from server");
+        return;
+      }
+      handleMessage(msg);
+    };
+  }
+
+  function handleMessage(msg) {
+    switch (msg.type) {
+      case "telemetry":
+        renderTelemetry(msg.data || {});
+        break;
+      case "ack":
+        renderAck(msg.data || {});
+        break;
+      case "error":
+        renderError(msg.data || {});
+        break;
+      default:
+        log(`[WARN] unknown message type '${msg.type}'`);
+    }
+  }
 
   // =======================
   // MAP
@@ -64,24 +129,18 @@ document.addEventListener("DOMContentLoaded", () => {
   let isSatellite = false;
 
   // =======================
-  // TELEMETRY
+  // TELEMETRY RENDERING
   // =======================
   let lastLogTime = 0;
   const LOG_INTERVAL = 1000;
 
-  ws.onmessage = (event) => {
-    const d = JSON.parse(event.data);
-
-    // ---------- Orientation ----------
+  function renderTelemetry(d) {
     if (d.roll !== undefined) roll.innerText = `${d.roll}°`;
     if (d.pitch !== undefined) pitch.innerText = `${d.pitch}°`;
     if (d.yaw !== undefined) yaw.innerText = `${d.yaw}°`;
+    if (d.throttle !== undefined) throttle.innerText = `${d.throttle} PWM`;
+    if (d.battery !== undefined) voltage.innerText = `${d.battery} V`;
 
-    // ---------- Battery ----------
-    if (d.battery !== undefined)
-      voltage.innerText = `${d.battery} V`;
-
-    // ---------- Armed ----------
     if (d.armed) {
       armStatus.innerText = "ARMED";
       armStatus.className = "status armed";
@@ -90,27 +149,18 @@ document.addEventListener("DOMContentLoaded", () => {
       armStatus.className = "status disarmed";
     }
 
-    // ---------- Flight mode ----------
     if (d.mode) flightMode.innerText = d.mode;
 
-    // ---------- Motor PWM ----------
     if (d.motor_pwm) {
       m1.innerText = d.motor_pwm.m1;
       m2.innerText = d.motor_pwm.m2;
       m3.innerText = d.motor_pwm.m3;
       m4.innerText = d.motor_pwm.m4;
 
-      // 🔥 Throttle derived from motors (REAL)
-      const avgThrottle = Math.round(
-        (d.motor_pwm.m1 +
-         d.motor_pwm.m2 +
-         d.motor_pwm.m3 +
-         d.motor_pwm.m4) / 4
+      const avgPwm = Math.round(
+        (d.motor_pwm.m1 + d.motor_pwm.m2 + d.motor_pwm.m3 + d.motor_pwm.m4) / 4
       );
-      throttle.innerText = `${avgThrottle} PWM`;
-
-      // 🔥 Motor state
-      const spinning = d.armed && avgThrottle > 1050;
+      const spinning = d.armed && avgPwm > 1050;
 
       if (!d.armed) {
         motorsEl.innerText = "Stopped";
@@ -124,18 +174,14 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
 
-    // ---------- GPS ----------
-    if (d.lat !== null && d.lng !== null) {
+    if (d.lat !== null && d.lat !== undefined && d.lng !== null && d.lng !== undefined) {
       lat.innerText = d.lat.toFixed(6);
       lng.innerText = d.lng.toFixed(6);
       marker.setLatLng([d.lat, d.lng]);
       map.setView([d.lat, d.lng], map.getZoom(), { animate: false });
     }
 
-    // ---------- Heartbeat ----------
-    const hbDot = document.querySelector(".top-left .dot");
-    const hbLabel = document.querySelector(".top-left .label");
-
+    // ---------- Heartbeat / stale ----------
     if (d.heartbeat) {
       hbDot.style.background = "#22c55e";
       hbLabel.innerText = "Heartbeat OK";
@@ -144,22 +190,41 @@ document.addEventListener("DOMContentLoaded", () => {
       hbLabel.innerText = "Heartbeat LOST";
     }
 
-    // ---------- Logging ----------
+    if (d.stale) {
+      staleBanner.classList.add("visible");
+      document.body.classList.add("telemetry-stale");
+    } else {
+      staleBanner.classList.remove("visible");
+      document.body.classList.remove("telemetry-stale");
+    }
+
     const now = Date.now();
     if (now - lastLogTime > LOG_INTERVAL) {
-      logBox.innerHTML +=
-        `[${new Date().toLocaleTimeString()}] ` +
-        `Roll:${d.roll ?? "-"} ` +
-        `Pitch:${d.pitch ?? "-"} ` +
-        `Yaw:${d.yaw ?? "-"} ` +
-        `M1:${d.motor_pwm?.m1 ?? "-"} ` +
-        `M2:${d.motor_pwm?.m2 ?? "-"} ` +
-        `M3:${d.motor_pwm?.m3 ?? "-"} ` +
-        `M4:${d.motor_pwm?.m4 ?? "-"}<br>`;
-      logBox.scrollTop = logBox.scrollHeight;
+      log(
+        `Roll:${d.roll ?? "-"} Pitch:${d.pitch ?? "-"} Yaw:${d.yaw ?? "-"} ` +
+        `M1:${d.motor_pwm?.m1 ?? "-"} M2:${d.motor_pwm?.m2 ?? "-"} ` +
+        `M3:${d.motor_pwm?.m3 ?? "-"} M4:${d.motor_pwm?.m4 ?? "-"}` +
+        (d.stale ? " [STALE]" : "")
+      );
       lastLogTime = now;
     }
-  };
+  }
+
+  // =======================
+  // ACK / ERROR RENDERING
+  // =======================
+  function renderAck(data) {
+    const ok = !!data.ok;
+    cmdStatus.innerText = `${data.command ?? "command"}: ${ok ? "OK" : "FAILED"} — ${data.message ?? data.result ?? ""}`;
+    cmdStatus.className = `cmd-status ${ok ? "cmd-ok" : "cmd-fail"}`;
+    log(`[ACK] ${data.command ?? "?"} -> ${ok ? "OK" : "FAILED"} (${data.message ?? data.result ?? ""})`);
+  }
+
+  function renderError(data) {
+    cmdStatus.innerText = `Error: ${data.message ?? "unknown error"}`;
+    cmdStatus.className = "cmd-status cmd-fail";
+    log(`[ERROR] ${data.message ?? "unknown error"}`);
+  }
 
   // =======================
   // MAP TOGGLE
@@ -176,7 +241,7 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   // =======================
-  // CAMERA
+  // CAMERA (local browser webcam, independent of the MAVLink server)
   // =======================
   let camStream = null;
 
@@ -206,13 +271,12 @@ document.addEventListener("DOMContentLoaded", () => {
   // COMMAND SENDER
   // =======================
   function sendCommand(cmd) {
-    if (ws.readyState !== WebSocket.OPEN) {
-      logBox.innerHTML += "[WARN] WebSocket not ready<br>";
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      log("[WARN] WebSocket not ready — command not sent");
       return;
     }
     ws.send(JSON.stringify({ command: cmd }));
-    logBox.innerHTML += `[CMD] ${cmd}<br>`;
-    logBox.scrollTop = logBox.scrollHeight;
+    log(`[CMD] ${cmd}`);
   }
 
   // =======================
@@ -222,7 +286,31 @@ document.addEventListener("DOMContentLoaded", () => {
   window.disarm = () => sendCommand("DISARM");
   window.takeoff = () => sendCommand("TAKEOFF");
   window.land = () => sendCommand("LAND");
-  window.hold = () => sendCommand("HOLD");
-  window.emergency = () => sendCommand("EMERGENCY");
 
+  // Two-step emergency stop: first click arms confirmation, second click
+  // within EMERGENCY_CONFIRM_WINDOW_MS sends the actual confirmed command.
+  let emergencyArmed = false;
+  let emergencyTimer = null;
+
+  window.emergencyClick = () => {
+    if (!emergencyArmed) {
+      emergencyArmed = true;
+      emergencyBtn.innerText = "CONFIRM EMERGENCY STOP?";
+      emergencyBtn.classList.add("armed");
+      emergencyTimer = setTimeout(() => {
+        emergencyArmed = false;
+        emergencyBtn.innerText = "EMERGENCY STOP";
+        emergencyBtn.classList.remove("armed");
+      }, EMERGENCY_CONFIRM_WINDOW_MS);
+      return;
+    }
+
+    clearTimeout(emergencyTimer);
+    emergencyArmed = false;
+    emergencyBtn.innerText = "EMERGENCY STOP";
+    emergencyBtn.classList.remove("armed");
+    sendCommand("EMERGENCY_STOP:CONFIRM");
+  };
+
+  connect();
 });

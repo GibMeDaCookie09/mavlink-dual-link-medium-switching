@@ -183,6 +183,48 @@ h3 {
     border: none;
 }
 
+.danger.armed {
+    background: #7f1d1d;
+    animation: blink 0.6s infinite;
+}
+
+/* STALE / LINK-LOST BANNER */
+.stale-banner {
+    display: none;
+    background: #dc2626;
+    color: #ffffff;
+    text-align: center;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    padding: 8px;
+}
+
+.stale-banner.visible {
+    display: block;
+    animation: blink 1s infinite;
+}
+
+body.telemetry-stale .layout {
+    filter: grayscale(0.6) opacity(0.7);
+}
+
+/* COMMAND STATUS */
+.cmd-status {
+    text-align: center;
+    padding: 8px 16px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #6b7280;
+}
+
+.cmd-status.cmd-ok {
+    color: #16a34a;
+}
+
+.cmd-status.cmd-fail {
+    color: #dc2626;
+}
+
 /* CAMERA SECTION */
 .camera-section {
     margin-top: 32px;

@@ -9,11 +9,14 @@
 </head>
 <body>
 
+<!-- STALE / LINK-LOST BANNER -->
+<div class="stale-banner" id="staleBanner">LINK LOST — telemetry is stale</div>
+
 <!-- TOP BAR -->
-<header class="top-bar">
+<header class="top-bar" id="topBar">
     <div class="top-left">
-        <span class="dot alive"></span>
-        <span class="label">Heartbeat OK</span>
+        <span class="dot alive" id="hbDot"></span>
+        <span class="label" id="hbLabel">Heartbeat OK</span>
     </div>
 
     <div class="top-center">
@@ -22,8 +25,8 @@
     </div>
 
     <div class="top-right">
-        <span class="dot wifi"></span>
-        <span class="label" id="commPath">Connected via Wi-Fi</span>
+        <span class="dot wifi" id="wsDot"></span>
+        <span class="label" id="commPath">Connecting...</span>
     </div>
 </header>
 
@@ -106,13 +109,16 @@
     </div>
 </div>
 
+<!-- COMMAND STATUS -->
+<div class="cmd-status" id="cmdStatus">No commands sent yet</div>
+
 <!-- BOTTOM BAR -->
 <footer class="bottom-bar">
     <button class="btn" onclick="arm()">ARM</button>
     <button class="btn" onclick="disarm()">DISARM</button>
-    <button class="btn">START AUTONOMOUS MISSION</button>
-    <button class="btn">HOLD POSITION</button>
-    <button class="btn danger" onclick="emergency()">EMERGENCY STOP</button>
+    <button class="btn" onclick="takeoff()">TAKEOFF</button>
+    <button class="btn" onclick="land()">LAND</button>
+    <button class="btn danger" id="emergencyBtn" onclick="emergencyClick()">EMERGENCY STOP</button>
 </footer>
 
 <script src="next.js"></script>
