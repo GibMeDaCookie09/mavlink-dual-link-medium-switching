@@ -6,3 +6,4 @@ venv/
 *.tlog
 *.BIN
 logs/
+im_daemon_log.csv
