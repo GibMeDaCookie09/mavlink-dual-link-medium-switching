@@ -1,3 +1,8 @@
+// Dashboard client for telemetry_server.py's WebSocket feed.
+// Connects to ws://<page-host>:8765 by default (override with ?ws=ws://host:port),
+// renders typed {"type": "telemetry"|"ack"|"error"} messages, and sends
+// ARM/DISARM/TAKEOFF/LAND/EMERGENCY_STOP:CONFIRM commands back.
+// Served by index.html; no build step, load directly in a browser.
 document.addEventListener("DOMContentLoaded", () => {
 
   // =======================
