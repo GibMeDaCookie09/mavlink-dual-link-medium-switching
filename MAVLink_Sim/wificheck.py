@@ -1,50 +1,60 @@
+"""
+Standalone WiFi/internet reachability monitor.
+
+Polls an external host on a TCP port (default: Google DNS, 8.8.8.8:53) and
+prints connected/disconnected status. Independent of the MAVLink daemons in
+this directory -- useful as a quick sanity check that the WiFi interface
+itself is up before blaming the Interface Manager for a switch to LoRa.
+
+Run:
+    python wificheck.py
+    python wificheck.py --host 1.1.1.1 --port 53 --interval 5
+"""
+
+import argparse
 import socket
 import time
 
-def check_wifi_status(host="8.8.8.8", port=53, timeout=3):
-    """
-    Checks internet connectivity by attempting to connect to a known external host.
-    
-    Args:
-        host (str): IP address of the external server (e.g., Google DNS).
-        port (int): Port to check (e.g., 53 for DNS).
-        timeout (int): Seconds to wait for a connection attempt.
-    """
-    print(f"Checking connection to {host}:{port}...")
+DEFAULT_HOST = "8.8.8.8"
+DEFAULT_PORT = 53
+DEFAULT_INTERVAL = 5.0
+DEFAULT_TIMEOUT = 3.0
+
+
+def check_wifi_status(host=DEFAULT_HOST, port=DEFAULT_PORT, timeout=DEFAULT_TIMEOUT):
+    """Attempts a TCP connect to (host, port); returns True if it succeeds."""
     try:
-        # Create a socket object (AF_INET for IPv4, SOCK_STREAM for TCP)
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.settimeout(timeout)
-        
-        # Attempt to connect (this is faster and more reliable than a true ICMP ping)
         sock.connect((host, port))
-        
-        # If connect succeeds, the link is up
         return True
-
-    except socket.error as e:
-        # If connect fails (due to timeout, connection refused, or network unreachable)
-        # the link is considered down.
-        # print(f"Socket error details: {e}") # Optional: for debugging
+    except OSError:
         return False
-    
     finally:
         sock.close()
 
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="WiFi/internet reachability monitor")
+    parser.add_argument("--host", default=DEFAULT_HOST,
+                         help="host to probe (default: %(default)s)")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT,
+                         help="TCP port to probe (default: %(default)s)")
+    parser.add_argument("--interval", type=float, default=DEFAULT_INTERVAL,
+                         help="seconds between checks (default: %(default)s)")
+    parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT,
+                         help="connect timeout in seconds (default: %(default)s)")
+    return parser.parse_args()
+
+
 if __name__ == "__main__":
-    
-    # You can change the host to any reliable external server (Google's is common)
-    TARGET_HOST = "8.8.8.8" 
-    
+    args = parse_args()
     print("--- Wi-Fi Disconnection Monitor Started ---")
-    
-    while True:
-        is_connected = check_wifi_status(host=TARGET_HOST)
-        
-        if is_connected:
-            print(f"[{time.strftime('%H:%M:%S')}] ✅ Wi-Fi Connected (Internet Reachable)")
-        else:
-            # If the script prints this line, your physical Wi-Fi connection is likely severed.
-            print(f"[{time.strftime('%H:%M:%S')}] ❌ Wi-Fi Disconnected (Connection Failed)")
-        
-        time.sleep(5) # Check status every 5 seconds
+    try:
+        while True:
+            connected = check_wifi_status(args.host, args.port, args.timeout)
+            status = "Connected" if connected else "Disconnected"
+            print(f"[{time.strftime('%H:%M:%S')}] {status} ({args.host}:{args.port})")
+            time.sleep(args.interval)
+    except KeyboardInterrupt:
+        print("\nStopped.")
