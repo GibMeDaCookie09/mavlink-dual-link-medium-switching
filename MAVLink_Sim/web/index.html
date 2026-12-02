@@ -1,0 +1,183 @@
+<!doctype html>
+<!--
+  Dual-link dashboard page, served by MAVLink_Sim/dashboard.py at http://127.0.0.1:8080.
+  Polls /api/state and draws everything client-side (app.js); no external libraries.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dual-Link Monitor</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+      <path d="M5 11h17l-4-4M27 21H10l4 4" fill="none" stroke="currentColor" stroke-width="2.4"
+            stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <div>
+      <h1>Dual-Link C2 Monitor</h1>
+      <p>MAVLink over Wi-Fi + LoRa with automatic failover &middot; simulation</p>
+    </div>
+  </div>
+  <div class="nodes">
+    <span class="node" id="nodeAir" title="interface_manager.py (companion computer side)"><i></i>Air node</span>
+    <span class="node" id="nodeGround" title="ground_node.py (ground station side)"><i></i>Ground node</span>
+    <span class="node" id="nodeGcs" title="Is the GCS still receiving vehicle heartbeats?"><i></i>GCS link</span>
+    <a class="btn ghost" id="gcsLink" href="/gcs/" target="_blank" rel="noopener"
+       title="Flight dashboard served by telemetry_server.py, fed through the dual link">Flight dashboard &#8599;</a>
+  </div>
+</header>
+
+<div class="tips">
+  <strong>Try:</strong>
+  <span><b>1</b> Watch the vehicle fly past ~100&nbsp;m &rarr; it fails over to LoRa, then back.</span>
+  <span><b>2</b> Press <em>Jam Wi-Fi</em> &rarr; failover in about a second; the GCS never loses the vehicle.</span>
+  <span><b>3</b> Press <em>ARM</em> / <em>DISARM</em> &rarr; sent on both links, executed exactly once.</span>
+</div>
+
+<div class="banner" id="banner" hidden></div>
+
+<main class="grid">
+
+  <section class="card hero" id="hero">
+    <div class="label">Active link</div>
+    <div class="active-name" id="activeName">&mdash;</div>
+    <div class="state-row">
+      <span class="pill" id="statePill">WAITING</span>
+      <span class="muted" id="activeFor"></span>
+    </div>
+    <p class="reason" id="reason">Waiting for the air node (interface_manager.py)&hellip;</p>
+    <div class="hero-stats">
+      <div><span>Distance from home</span><strong id="distance">&mdash;</strong></div>
+      <div><span>Link switches</span><strong id="switches">0</strong></div>
+      <div><span>GCS last heard vehicle</span><strong id="gcsHb">&mdash;</strong></div>
+    </div>
+  </section>
+
+  <section class="card link wifi" id="link-wifi">
+    <div class="card-head">
+      <h2><span class="swatch"></span>Wi-Fi</h2>
+      <span class="chip" data-f="chip">&mdash;</span>
+    </div>
+    <div class="rssi">
+      <div class="rssi-value"><strong data-f="rssi">&mdash;</strong><span>dBm RSSI</span></div>
+      <div class="meter"><div class="meter-fill" data-f="rssiBar"></div><div class="meter-mark" data-f="thrMark"></div></div>
+    </div>
+    <dl class="metrics">
+      <div><dt>Measured loss</dt><dd data-f="measLoss">&mdash;</dd></div>
+      <div><dt>Model loss</dt><dd data-f="modelLoss">&mdash;</dd></div>
+      <div><dt>Last probe heard</dt><dd data-f="heard">&mdash;</dd></div>
+      <div><dt>Air TX</dt><dd data-f="tx">&mdash;</dd></div>
+      <div><dt>Dropped: channel / bandwidth</dt><dd data-f="drops">&mdash;</dd></div>
+      <div><dt>Arrived first at ground</dt><dd data-f="first">&mdash;</dd></div>
+    </dl>
+    <div class="util">
+      <div class="util-head"><span>Bandwidth used</span><span data-f="utilText">&mdash;</span></div>
+      <div class="meter"><div class="meter-fill" data-f="utilBar"></div></div>
+    </div>
+    <button class="btn jam" data-f="jamBtn" data-link="wifi">Jam Wi-Fi</button>
+  </section>
+
+  <section class="card link lora" id="link-lora">
+    <div class="card-head">
+      <h2><span class="swatch"></span>LoRa</h2>
+      <span class="chip" data-f="chip">&mdash;</span>
+    </div>
+    <div class="rssi">
+      <div class="rssi-value"><strong data-f="rssi">&mdash;</strong><span>dBm RSSI</span></div>
+      <div class="meter"><div class="meter-fill" data-f="rssiBar"></div><div class="meter-mark" data-f="thrMark"></div></div>
+    </div>
+    <dl class="metrics">
+      <div><dt>Measured loss</dt><dd data-f="measLoss">&mdash;</dd></div>
+      <div><dt>Model loss</dt><dd data-f="modelLoss">&mdash;</dd></div>
+      <div><dt>Last probe heard</dt><dd data-f="heard">&mdash;</dd></div>
+      <div><dt>Air TX</dt><dd data-f="tx">&mdash;</dd></div>
+      <div><dt>Dropped: channel / bandwidth</dt><dd data-f="drops">&mdash;</dd></div>
+      <div><dt>Arrived first at ground</dt><dd data-f="first">&mdash;</dd></div>
+    </dl>
+    <div class="util">
+      <div class="util-head"><span>Bandwidth used</span><span data-f="utilText">&mdash;</span></div>
+      <div class="meter"><div class="meter-fill" data-f="utilBar"></div></div>
+    </div>
+    <button class="btn jam" data-f="jamBtn" data-link="lora">Jam LoRa</button>
+  </section>
+
+  <section class="card map-card">
+    <div class="card-head">
+      <h2>Vehicle track</h2>
+      <span class="muted" id="mapNote">north up &middot; home at center</span>
+    </div>
+    <canvas id="mapCanvas" aria-label="Vehicle track relative to home"></canvas>
+    <div class="legend">
+      <span><i class="lg wifi"></i>on Wi-Fi</span>
+      <span><i class="lg lora"></i>on LoRa</span>
+      <span><i class="ring"></i><span id="ringLabel">Wi-Fi switch range</span></span>
+    </div>
+  </section>
+
+  <section class="card chart-card">
+    <div class="card-head">
+      <h2>RSSI &middot; last 2 minutes</h2>
+      <span class="muted">background = active link</span>
+    </div>
+    <canvas id="chartCanvas" aria-label="RSSI history"></canvas>
+    <div class="legend">
+      <span><i class="lg wifi"></i>Wi-Fi RSSI</span>
+      <span><i class="lg lora"></i>LoRa RSSI</span>
+      <span><i class="dash"></i>switch / return thresholds</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Ground station view</h2><span class="chip" id="gcsChip">&mdash;</span></div>
+    <p class="muted small">What a GCS app on <code id="gcsAddr">udp 127.0.0.1:14550</code> receives after deduplication.</p>
+    <dl class="kv">
+      <div><dt>Vehicle HEARTBEAT</dt><dd id="gcsHb2">&mdash;</dd></div>
+      <div><dt>Position update</dt><dd id="gcsPos">&mdash;</dd></div>
+      <div><dt>Radio link reported by vehicle</dt><dd id="gcsRadio">&mdash;</dd></div>
+      <div><dt>Unique packets forwarded</dt><dd id="gcsUnique">&mdash;</dd></div>
+      <div><dt>Duplicates dropped</dt><dd id="gcsDup">&mdash;</dd></div>
+      <div><dt>GCS app attached</dt><dd id="gcsApp">&mdash;</dd></div>
+    </dl>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Command path</h2><span class="chip" id="vehicleChip">&mdash;</span></div>
+    <p class="muted small">Sent as one packet on <b>both</b> links. The air node keeps the first copy and drops the
+      second, so the flight controller runs it once.</p>
+    <div class="btn-row">
+      <button class="btn primary" id="btnArm">ARM</button>
+      <button class="btn" id="btnDisarm">DISARM</button>
+    </div>
+    <dl class="kv">
+      <div><dt>Last COMMAND_ACK</dt><dd id="lastAck">&mdash;</dd></div>
+      <div><dt>Uplink packets forwarded to FC</dt><dd id="upFwd">&mdash;</dd></div>
+      <div><dt>Uplink duplicates dropped</dt><dd id="upDup">&mdash;</dd></div>
+      <div><dt>Vehicle</dt><dd id="vehicleInfo">&mdash;</dd></div>
+    </dl>
+    <label class="toggle">
+      <input type="checkbox" id="throttleToggle" checked>
+      <span>Limit non-critical telemetry on LoRa to <b id="loraHz">1</b>&nbsp;Hz per message type</span>
+    </label>
+  </section>
+
+  <section class="card events-card">
+    <div class="card-head"><h2>Events</h2><span class="muted" id="eventCount"></span></div>
+    <ol class="events" id="events"></ol>
+  </section>
+
+</main>
+
+<footer class="foot">
+  Simulation: RSSI and packet loss come from a channel model (log-distance path loss with fading), not real
+  radios. Everything else &mdash; MAVLink routing, failover, probes, deduplication, the command path &mdash; is the
+  real logic.
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
