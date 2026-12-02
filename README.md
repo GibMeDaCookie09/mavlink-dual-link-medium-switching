@@ -242,7 +242,7 @@ python -m unittest discover -s tests -v
   jam → failover with no lost vehicle, and unjam → recovery.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs these, plus a 20-second launcher smoke test, on
-Windows and Ubuntu with Python 3.9 and 3.12.
+Windows (Python 3.9 and 3.12) and Ubuntu (Python 3.10 and 3.12).
 
 ---
 
