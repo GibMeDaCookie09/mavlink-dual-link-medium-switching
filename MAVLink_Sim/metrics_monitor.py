@@ -1,74 +1,109 @@
 """
-Link-quality signals for the Interface Manager: HEARTBEAT timeout, great-circle
-distance from the home point, and packet loss measured from gaps in MAVLink
-sequence numbers.
+Link-quality measurements used by the Interface Manager.
 
-The sequence-loss tracker is real (it reads msg.get_seq(), not a simulated
-number) -- on the loopback FC-to-IM hop in this sandbox it will normally read
-0%, since nothing actually drops it. It's kept separate from the simulated
-per-link RSSI/loss model in link_wifi.py / link_lora.py, which is what stands
-in for real Wi-Fi/LoRa radio behavior. See MAVLink_Sim/README.md.
+* SequenceLossTracker -- packet loss measured from gaps in MAVLink sequence
+  numbers over a sliding time window. The ground node sends a separate stream
+  of keepalive probes on each link, each with its own sequence counter, so
+  every link gets a real, independent loss measurement.
+* LinkHealth -- per-link "last heard" time plus the loss tracker. A link whose
+  probes stop arriving is down, whatever its RSSI says.
+* PositionTracker -- vehicle position relative to the first GPS fix (home), in
+  meters east/north, used to drive the distance-based channel model.
 """
 
 import math
 import time
+from collections import deque
+
+EARTH_RADIUS_M = 6371000.0
 
 
 class SequenceLossTracker:
-    def __init__(self):
+    def __init__(self, window_s=5.0):
+        self.window_s = window_s
         self._last_seq = None
-        self._received = 0
+        self._last_t = None
+        self._entries = deque()  # (time, packets expected since the previous one)
         self._expected = 0
 
-    def observe(self, seq):
-        self._received += 1
-        if self._last_seq is None:
-            self._expected += 1
+    def observe(self, seq, now=None):
+        now = time.monotonic() if now is None else now
+        if self._last_seq is None or now - self._last_t > self.window_s:
+            inc = 1  # first packet, or first after a long outage: nothing to compare against
         else:
             gap = (seq - self._last_seq) % 256
-            self._expected += max(gap, 1)
+            if gap == 0:
+                return  # repeated packet, not new information
+            inc = gap if gap <= 128 else 1  # huge jump = sender restart, not 200 lost packets
         self._last_seq = seq
+        self._last_t = now
+        self._entries.append((now, inc))
+        self._expected += inc
+        self._expire(now)
 
-    def loss_rate(self):
-        if self._expected == 0:
-            return 0.0
-        return max(0.0, 1.0 - (self._received / self._expected))
+    def _expire(self, now):
+        while self._entries and self._entries[0][0] < now - self.window_s:
+            _, inc = self._entries.popleft()
+            self._expected -= inc
+
+    def loss_rate(self, now=None):
+        """Fraction lost in the window, or None if nothing was received in it."""
+        now = time.monotonic() if now is None else now
+        self._expire(now)
+        if not self._entries or self._expected <= 0:
+            return None
+        return max(0.0, 1.0 - len(self._entries) / self._expected)
+
+
+class LinkHealth:
+    def __init__(self, loss_window_s=5.0):
+        self.last_heard = None
+        self.probes = 0
+        self.seq = SequenceLossTracker(loss_window_s)
+
+    def heard(self, now):
+        self.last_heard = now
+
+    def probe(self, seq, now):
+        self.heard(now)
+        self.probes += 1
+        self.seq.observe(seq, now)
+
+    def age(self, now):
+        return None if self.last_heard is None else now - self.last_heard
+
+    def loss(self, now):
+        return self.seq.loss_rate(now)
+
+
+def haversine_m(lat1, lon1, lat2, lon2):
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    d_phi = math.radians(lat2 - lat1)
+    d_lambda = math.radians(lon2 - lon1)
+    a = math.sin(d_phi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(d_lambda / 2) ** 2
+    return 2 * EARTH_RADIUS_M * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+class PositionTracker:
+    def __init__(self):
+        self.home = None
+        self.lat = self.lon = None
+        self.rel_alt_m = 0.0
+        self.x_m = self.y_m = 0.0
+        self.distance_m = 0.0
+
+    def update(self, lat_e7, lon_e7, rel_alt_mm=0):
+        self.lat, self.lon = lat_e7 / 1e7, lon_e7 / 1e7
+        self.rel_alt_m = rel_alt_mm / 1000.0
+        if self.home is None:
+            self.home = (self.lat, self.lon)
+        home_lat, home_lon = self.home
+        self.x_m = EARTH_RADIUS_M * math.radians(self.lon - home_lon) * math.cos(math.radians(home_lat))
+        self.y_m = EARTH_RADIUS_M * math.radians(self.lat - home_lat)
+        self.distance_m = haversine_m(home_lat, home_lon, self.lat, self.lon)
 
 
 class MetricsMonitor:
-    def __init__(self, heartbeat_timeout_s=3.0):
-        self.heartbeat_timeout_s = heartbeat_timeout_s
-        self.last_heartbeat_time = None
-        self.seq_loss = SequenceLossTracker()
-
-        self._home_lat = None
-        self._home_lon = None
-
-    def on_heartbeat(self):
-        self.last_heartbeat_time = time.time()
-
-    def on_sequenced_message(self, seq):
-        self.seq_loss.observe(seq)
-
-    def heartbeat_timed_out(self):
-        if self.last_heartbeat_time is None:
-            return False  # haven't seen one yet -- don't fail open into LoRa
-        return (time.time() - self.last_heartbeat_time) > self.heartbeat_timeout_s
-
-    def distance_from_home_m(self, lat_int, lon_int):
-        """Haversine distance in meters from the first GLOBAL_POSITION_INT seen."""
-        if self._home_lat is None:
-            self._home_lat, self._home_lon = lat_int, lon_int
-            return 0.0
-
-        lat1, lon1 = self._home_lat / 1e7, self._home_lon / 1e7
-        lat2, lon2 = lat_int / 1e7, lon_int / 1e7
-
-        r = 6371000.0
-        phi1, phi2 = math.radians(lat1), math.radians(lat2)
-        d_phi = math.radians(lat2 - lat1)
-        d_lambda = math.radians(lon2 - lon1)
-
-        a = math.sin(d_phi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(d_lambda / 2) ** 2
-        c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
-        return r * c
+    def __init__(self, link_keys, loss_window_s=5.0):
+        self.links = {key: LinkHealth(loss_window_s) for key in link_keys}
+        self.position = PositionTracker()

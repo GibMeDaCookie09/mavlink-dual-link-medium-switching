@@ -1,43 +1,22 @@
 """
-Simulated Wi-Fi link: high throughput, but RSSI and loss both degrade with
-simulated distance. No real radio -- see MAVLink_Sim/README.md.
+Simulated Wi-Fi link: high bandwidth, short range.
+
+With these parameters mean RSSI is -70 dBm at ~100 m (the default switch
+threshold), -65 dBm at ~56 m (where the Interface Manager switches back), and
+packet loss passes 50% around 200 m.
 """
 
 from link_base import LinkBase
 
-WIFI_MAX_RSSI = -50.0       # RSSI at closest range
-WIFI_FLOOR_RSSI = -100.0    # RSSI at/beyond max simulated range
-WIFI_MAX_RANGE_M = 400.0
-WIFI_GOOD_RSSI = -65.0      # below this, loss starts climbing
-
 
 class WifiLink(LinkBase):
+    key = "wifi"
     name = "Wi-Fi"
 
-    def __init__(self, forward_port, switch_threshold_rssi=-60.0):
-        super().__init__(forward_port)
-        self.switch_threshold_rssi = switch_threshold_rssi
-        self.forced_down = False  # manual override for demos/testing
-
-    def set_forced_down(self, down: bool):
-        self.forced_down = down
-
-    def _rssi(self, distance_m):
-        if distance_m < 50:
-            return WIFI_MAX_RSSI
-        ratio = min(distance_m / WIFI_MAX_RANGE_M, 1.0)
-        return WIFI_MAX_RSSI + (WIFI_FLOOR_RSSI - WIFI_MAX_RSSI) * ratio
-
-    def get_metrics(self, distance_m):
-        if self.forced_down:
-            return WIFI_FLOOR_RSSI, 1.0
-
-        rssi = self._rssi(distance_m)
-        if rssi > WIFI_GOOD_RSSI:
-            loss = 0.01
-        elif rssi < self.switch_threshold_rssi:
-            loss = 1.0
-        else:
-            span = WIFI_GOOD_RSSI - self.switch_threshold_rssi
-            loss = 0.01 + 0.99 * ((WIFI_GOOD_RSSI - rssi) / span)
-        return rssi, max(0.0, min(1.0, loss))
+    p0_dbm = -30.0
+    path_loss_exp = 2.0
+    shadowing_db = 1.5
+    loss_midpoint_dbm = -76.0
+    loss_slope_db = 1.5
+    loss_floor = 0.01
+    capacity_bps = 6_000_000
