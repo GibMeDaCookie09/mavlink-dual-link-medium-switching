@@ -125,14 +125,6 @@ h3 {
     border-radius: 8px;
 }
 
-.dedup {
-    display: flex;
-    justify-content: flex-end;
-    gap: 40px;
-    margin-top: 16px;
-    font-size: 14px;
-}
-
 /* GPS SECTION */
 .gps-section {
     margin-top: 32px;

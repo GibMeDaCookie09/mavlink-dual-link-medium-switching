@@ -16,6 +16,9 @@ Run against a Pixhawk on USB:
 
 Read-only dashboard (no command path at all):
     python telemetry_server.py --conn udp:127.0.0.1:14550
+
+Behind the dual-link ground node (run_demo.py starts it this way):
+    python telemetry_server.py --conn udpin:127.0.0.1:14550 --allow-commands
 """
 
 import argparse
@@ -23,11 +26,14 @@ import asyncio
 import json
 import math
 import queue
+import os
 import threading
 import time
 
-import websockets
-from pymavlink import mavutil
+os.environ.setdefault("MAVLINK20", "1")  # must be set before pymavlink is imported
+
+import websockets  # noqa: E402
+from pymavlink import mavutil  # noqa: E402
 
 DEFAULT_CONN = "/dev/ttyACM0"
 DEFAULT_BAUD = 115200
@@ -37,6 +43,7 @@ DEFAULT_HEARTBEAT_TIMEOUT = 3.0
 RECONNECT_DELAY = 2.0
 BROADCAST_HZ = 10
 ACK_TIMEOUT = 3.0
+RADIO_LINK_TIMEOUT = 3.0  # how long a LINK report from the dual-link air node stays valid
 
 STREAM_RATES = {
     mavutil.mavlink.MAV_DATA_STREAM_EXTRA1: 30,          # attitude
@@ -71,7 +78,9 @@ def mavlink_reader_thread(conn_str, baud, link: MavlinkLink,
         try:
             msg_queue.put(("status", f"connecting to {conn_str} ..."))
             master = mavutil.mavlink_connection(conn_str, baud=baud)
-            master.wait_heartbeat(timeout=5)
+            if not wait_for_vehicle(master, stop_event, msg_queue):
+                master.close()
+                continue
             for stream, rate in STREAM_RATES.items():
                 master.mav.request_data_stream_send(
                     master.target_system, master.target_component, stream, rate, 1
@@ -84,9 +93,17 @@ def mavlink_reader_thread(conn_str, baud, link: MavlinkLink,
             stop_event.wait(RECONNECT_DELAY)
             continue
 
+        last_gcs_heartbeat = 0.0
         while not stop_event.is_set():
             try:
-                msg = master.recv_match(blocking=True, timeout=1.0)
+                now = time.monotonic()
+                if now - last_gcs_heartbeat >= 1.0:
+                    # Identify as a GCS once a second, like QGroundControl/Mission Planner do;
+                    # autopilots use this for their GCS-lost failsafe.
+                    master.mav.heartbeat_send(mavutil.mavlink.MAV_TYPE_GCS,
+                                              mavutil.mavlink.MAV_AUTOPILOT_INVALID, 0, 0, 0)
+                    last_gcs_heartbeat = now
+                msg = master.recv_match(blocking=True, timeout=0.5)
             except Exception as exc:
                 msg_queue.put(("error", f"MAVLink read failed: {exc}"))
                 break
@@ -101,6 +118,41 @@ def mavlink_reader_thread(conn_str, baud, link: MavlinkLink,
         if not stop_event.is_set():
             msg_queue.put(("status", "MAVLink link lost — reconnecting"))
             stop_event.wait(RECONNECT_DELAY)
+
+
+def is_vehicle_heartbeat(msg):
+    """True for a HEARTBEAT from an autopilot, not from a GCS or a radio/companion component."""
+    return (msg.get_type() == "HEARTBEAT"
+            and msg.type != mavutil.mavlink.MAV_TYPE_GCS
+            and msg.autopilot != mavutil.mavlink.MAV_AUTOPILOT_INVALID)
+
+
+def wait_for_vehicle(master, stop_event, msg_queue):
+    """Block until a vehicle HEARTBEAT arrives and target that vehicle.
+
+    Ignores GCS heartbeats (other ground stations on the same link) so commands
+    are never addressed to the wrong system. Returns False if asked to stop."""
+    announced = False
+    while not stop_event.is_set():
+        msg = master.recv_match(type="HEARTBEAT", blocking=True, timeout=1.0)
+        if msg is not None and is_vehicle_heartbeat(msg):
+            master.target_system = msg.get_srcSystem()
+            master.target_component = msg.get_srcComponent()
+            msg_queue.put(("msg", msg))
+            return True
+        if not announced:
+            msg_queue.put(("status", "waiting for a vehicle HEARTBEAT ..."))
+            announced = True
+    return False
+
+
+def describe_path(conn_str):
+    scheme = conn_str.split(":", 1)[0].lower()
+    if scheme.startswith("udp"):
+        return "UDP"
+    if scheme.startswith("tcp"):
+        return "TCP"
+    return "Serial"
 
 
 def mode_result_name(result_code):
@@ -203,8 +255,8 @@ class TelemetryServer:
         self.clients: set = set()
         self.last_heartbeat_time = None
         self.heartbeat_timeout = heartbeat_timeout
+        self.radio_link_time = None
 
-        path = "USB" if not conn_str.split(":")[0] in ("udp", "tcp", "udpin", "udpout", "tcpin", "tcpout") else "WiFi"
         self.telemetry = {
             "roll": 0.0, "pitch": 0.0, "yaw": 0.0,
             "throttle": 0,
@@ -213,7 +265,8 @@ class TelemetryServer:
             "armed": False,
             "mode": "UNKNOWN",
             "motor_pwm": {"m1": 0, "m2": 0, "m3": 0, "m4": 0},
-            "path": path,
+            "path": describe_path(conn_str),
+            "radio_link": None,  # "wifi"/"lora" when fed through the dual-link system
             "heartbeat": False,
             "stale": True,
         }
@@ -228,6 +281,11 @@ class TelemetryServer:
             return
 
         if t == "HEARTBEAT":
+            master = self.link.get()
+            if not is_vehicle_heartbeat(msg):
+                return
+            if master is not None and master.target_system and msg.get_srcSystem() != master.target_system:
+                return
             self.last_heartbeat_time = time.time()
             self.telemetry["armed"] = bool(
                 msg.base_mode & mavutil.mavlink.MAV_MODE_FLAG_SAFETY_ARMED
@@ -244,6 +302,11 @@ class TelemetryServer:
         elif t == "GLOBAL_POSITION_INT":
             self.telemetry["lat"] = round(msg.lat / 1e7, 6)
             self.telemetry["lng"] = round(msg.lon / 1e7, 6)
+        elif t == "NAMED_VALUE_INT":
+            name = msg.name if isinstance(msg.name, str) else msg.name.decode(errors="replace")
+            if name.rstrip("\x00") == "LINK":  # injected by MAVLink_Sim/interface_manager.py
+                self.telemetry["radio_link"] = "wifi" if msg.value == 0 else "lora"
+                self.radio_link_time = time.time()
         elif t == "SERVO_OUTPUT_RAW":
             self.telemetry["motor_pwm"] = {
                 "m1": msg.servo1_raw, "m2": msg.servo2_raw,
@@ -271,6 +334,9 @@ class TelemetryServer:
                 stale = age > self.heartbeat_timeout
                 self.telemetry["stale"] = stale
                 self.telemetry["heartbeat"] = not stale
+            if (self.radio_link_time is not None
+                    and time.time() - self.radio_link_time > RADIO_LINK_TIMEOUT):
+                self.telemetry["radio_link"] = None
             await asyncio.sleep(0.5)
 
     async def broadcast_loop(self):

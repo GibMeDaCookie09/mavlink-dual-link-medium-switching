@@ -1,7 +1,7 @@
 <!--
   Drone telemetry/control dashboard. Talks to telemetry_server.py over
-  WebSocket (see next.js). Open this file directly in a browser -- no
-  build step, no server required to serve the page itself.
+  WebSocket (see dashboard.js). Open this file directly in a browser, or use
+  http://127.0.0.1:8080/gcs/ when the simulation (run_demo.py) is running.
 -->
 <!DOCTYPE html>
 <html lang="en">
@@ -76,11 +76,6 @@
         <h3>Live System Log</h3>
         <div class="log-box" id="logBox"></div>
 
-        <div class="dedup">
-            <div><span>Images Received</span><strong id="rx">120</strong></div>
-            <div><span>Duplicates Dropped</span><strong id="dup">32</strong></div>
-        </div>
-
         <!-- GPS SECTION -->
         <div class="gps-section">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
@@ -126,7 +121,7 @@
     <button class="btn danger" id="emergencyBtn" onclick="emergencyClick()">EMERGENCY STOP</button>
 </footer>
 
-<script src="next.js"></script>
+<script src="dashboard.js"></script>
 
 </body>
 </html>

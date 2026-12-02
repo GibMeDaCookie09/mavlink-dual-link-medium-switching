@@ -1,8 +1,9 @@
-# Core runtime for telemetry_server.py and MAVLink_Sim/*.py
+# Python 3.9 or newer.
+#
+# Runtime for telemetry_server.py and MAVLink_Sim/*.py
 pymavlink==2.4.49
-websockets==17.0.1
+# 15.x still supports Python 3.9/3.10 (16+ needs 3.10, 17+ needs 3.11).
+websockets==15.0.1
 
-# Only needed for MAVLink_Sim/analyze_log.py (offline log plotting, not run
-# as part of the server/simulation itself):
-#   pandas
-#   matplotlib
+# Optional: plots for MAVLink_Sim/analyze_log.py (its text summary works without it)
+#   pip install matplotlib

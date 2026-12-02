@@ -15,6 +15,9 @@ document.addEventListener("DOMContentLoaded", () => {
     new URLSearchParams(location.search).get("ws") ||
     `ws://${location.hostname || "127.0.0.1"}:8765`;
 
+  const RADIO_NAMES = { wifi: "Wi-Fi", lora: "LoRa" };
+  const RADIO_COLORS = { wifi: "#2563eb", lora: "#f59e0b" };
+
   const RECONNECT_MIN_MS = 500;
   const RECONNECT_MAX_MS = 10000;
   const EMERGENCY_CONFIRM_WINDOW_MS = 5000;
@@ -137,6 +140,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // TELEMETRY RENDERING
   // =======================
   let lastLogTime = 0;
+  let lastRadio = null;
   const LOG_INTERVAL = 1000;
 
   function renderTelemetry(d) {
@@ -155,6 +159,20 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     if (d.mode) flightMode.innerText = d.mode;
+
+    // Which physical link the data is arriving over. radio_link is only set when
+    // telemetry comes through the dual-link system (MAVLink_Sim/interface_manager.py).
+    if (d.radio_link) {
+      commPath.innerText = `Radio: ${RADIO_NAMES[d.radio_link] || d.radio_link}`;
+      wsDot.style.background = RADIO_COLORS[d.radio_link] || "#2563eb";
+      if (lastRadio && lastRadio !== d.radio_link) {
+        log(`[LINK] vehicle switched to ${RADIO_NAMES[d.radio_link] || d.radio_link}`);
+      }
+      lastRadio = d.radio_link;
+    } else if (d.path) {
+      commPath.innerText = `Connected via ${d.path}`;
+      wsDot.style.background = "#2563eb";
+    }
 
     if (d.motor_pwm) {
       m1.innerText = d.motor_pwm.m1;
